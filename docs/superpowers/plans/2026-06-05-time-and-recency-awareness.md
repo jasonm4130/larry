@@ -325,6 +325,7 @@ import larry.speaker_id as speaker_id
 # last_seen migration + helpers
 # ---------------------------------------------------------------------------
 
+
 def test_ensure_schema_adds_last_seen_column(tmp_path):
     """_ensure_schema adds last_seen TEXT; calling it twice is idempotent."""
     db = tmp_path / "speakers.db"
@@ -390,6 +391,7 @@ def test_load_enrolled_round_trips_last_seen(tmp_path):
     """load_enrolled returns last_seen alongside the embedding."""
     db = tmp_path / "speakers.db"
     import numpy as np
+
     emb = np.array([1.0, 0.0], dtype=np.float32)
     with sqlite3.connect(db) as conn:
         speaker_id._ensure_schema(conn)
@@ -466,9 +468,7 @@ def load_last_seen(db_path: Path, name: str) -> str | None:
         return None
     with sqlite3.connect(db_path) as conn:
         _ensure_schema(conn)
-        row = conn.execute(
-            "SELECT last_seen FROM speakers WHERE name = ?", (name,)
-        ).fetchone()
+        row = conn.execute("SELECT last_seen FROM speakers WHERE name = ?", (name,)).fetchone()
     if row is None:
         return None
     return row[0]  # may be None (NULL) for rows enrolled before this migration
@@ -646,18 +646,17 @@ from larry import awareness
 
 Old (lines 226-237):
 ```python
-    hour = datetime.datetime.now().hour
-    if hour < 9:
-        tod = (
-            "It is early morning. Shorter replies. "
-            "You are not enjoying this any more than the humans."
-        )
-    elif hour < 16:
-        tod = "It is mid-day. Standard register."
-    elif hour < 18:
-        tod = "It is late afternoon. The pretense of patience drops."
-    else:
-        tod = "It is evening. The office is empty. You are still on. You note this."
+hour = datetime.datetime.now().hour
+if hour < 9:
+    tod = (
+        "It is early morning. Shorter replies. You are not enjoying this any more than the humans."
+    )
+elif hour < 16:
+    tod = "It is mid-day. Standard register."
+elif hour < 18:
+    tod = "It is late afternoon. The pretense of patience drops."
+else:
+    tod = "It is evening. The office is empty. You are still on. You note this."
 ```
 
 New:
@@ -693,29 +692,31 @@ The existing gated block at `pipeline.py:614-628`:
 Replace with:
 
 ```python
-    # Single, ungated system-prompt refresh path — always safe to call because
-    # it merely recomposes the same content with a live time register.  The
-    # self-evolution gate stays only around registering the keep_about_self tool.
-    _recency_line: dict[str, str | None] = {"value": None}
+# Single, ungated system-prompt refresh path — always safe to call because
+# it merely recomposes the same content with a live time register.  The
+# self-evolution gate stays only around registering the keep_about_self tool.
+_recency_line: dict[str, str | None] = {"value": None}
 
-    async def _refresh_system_prompt() -> None:
-        messages = context.get_messages()
-        new_system = _load_system_prompt(
-            cfg.personality_path,
-            cfg.self_layer_path,
-            recency_line=_recency_line["value"],
-        )
-        for msg in messages:
-            if isinstance(msg, dict) and msg.get("role") == "system":
-                msg["content"] = new_system
-                break
-        context.set_messages(messages)
 
-    if cfg.self_evolution_enabled:
-        llm.register_function(
-            "keep_about_self",
-            self_layer.make_keep_about_self_handler(cfg.self_layer_path, _refresh_system_prompt),
-        )
+async def _refresh_system_prompt() -> None:
+    messages = context.get_messages()
+    new_system = _load_system_prompt(
+        cfg.personality_path,
+        cfg.self_layer_path,
+        recency_line=_recency_line["value"],
+    )
+    for msg in messages:
+        if isinstance(msg, dict) and msg.get("role") == "system":
+            msg["content"] = new_system
+            break
+    context.set_messages(messages)
+
+
+if cfg.self_evolution_enabled:
+    llm.register_function(
+        "keep_about_self",
+        self_layer.make_keep_about_self_handler(cfg.self_layer_path, _refresh_system_prompt),
+    )
 ```
 
 Note: `_load_system_prompt` now needs to accept `recency_line` — see sub-step below.
@@ -803,29 +804,27 @@ The current `_on_speaker_change` at `pipeline.py:341-343`:
 Replace with:
 
 ```python
-    def _on_speaker_change(new_name: str) -> None:
-        mem0_service.user_id = new_name
-        logger.info("Mem0 user_id updated to %r", new_name)
+def _on_speaker_change(new_name: str) -> None:
+    mem0_service.user_id = new_name
+    logger.info("Mem0 user_id updated to %r", new_name)
 
-        if new_name == "unknown":
-            _recency_line["value"] = None
-            return
+    if new_name == "unknown":
+        _recency_line["value"] = None
+        return
 
-        # Read last_seen before updating it (so recency is "how long since
-        # they were last here", not "zero seconds ago").
-        last_seen = speaker_id_module.load_last_seen(cfg.speakers_db, new_name)
-        phrase = awareness.recency_phrase(last_seen, datetime.datetime.now(datetime.timezone.utc))
-        if phrase is not None:
-            _recency_line["value"] = (
-                f"You are speaking with {new_name}. Last with you {phrase}."
-            )
-        else:
-            # First time this speaker has talked to Larry.
-            _recency_line["value"] = f"You are speaking with {new_name} for the first time."
+    # Read last_seen before updating it (so recency is "how long since
+    # they were last here", not "zero seconds ago").
+    last_seen = speaker_id_module.load_last_seen(cfg.speakers_db, new_name)
+    phrase = awareness.recency_phrase(last_seen, datetime.datetime.now(datetime.timezone.utc))
+    if phrase is not None:
+        _recency_line["value"] = f"You are speaking with {new_name}. Last with you {phrase}."
+    else:
+        # First time this speaker has talked to Larry.
+        _recency_line["value"] = f"You are speaking with {new_name} for the first time."
 
-        speaker_id_module.touch_last_seen(cfg.speakers_db, new_name)
-        # Schedule a prompt refresh so the new recency line lands immediately.
-        asyncio.create_task(_refresh_system_prompt())
+    speaker_id_module.touch_last_seen(cfg.speakers_db, new_name)
+    # Schedule a prompt refresh so the new recency line lands immediately.
+    asyncio.create_task(_refresh_system_prompt())
 ```
 
 Note: `speaker_id` is imported as a module (`from larry.speaker_id import SpeakerIDProcessor` at the import). Add a module-alias import near the top: `import larry.speaker_id as speaker_id_module` (or rename the existing processor variable) to avoid the name clash with the `SpeakerIDProcessor` instance called `speaker_id`. Concretely:

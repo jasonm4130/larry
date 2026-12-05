@@ -286,12 +286,17 @@ def test_compose_puts_guardrails_last_even_with_adversarial_self_layer():
     )
     # The immutable guardrail footer is the LAST section in the prompt.
     assert prompt.rfind(self_layer.GUARDRAIL_HEADER) > prompt.rfind(adversarial)
-    assert prompt.rstrip().endswith("never use slurs.") or "never use slurs" in prompt[prompt.rfind(self_layer.GUARDRAIL_HEADER):]
+    assert (
+        prompt.rstrip().endswith("never use slurs.")
+        or "never use slurs" in prompt[prompt.rfind(self_layer.GUARDRAIL_HEADER) :]
+    )
 
 
 def test_compose_omits_self_section_when_empty():
     prompt = self_layer.compose_system_prompt(
-        card=_CARD, self_block="", time_context="It is morning.",
+        card=_CARD,
+        self_block="",
+        time_context="It is morning.",
         guardrails=self_layer.extract_hard_constraints(_CARD),
     )
     assert self_layer.SELF_HEADER not in prompt
@@ -322,9 +327,7 @@ def extract_hard_constraints(card: str) -> str:
     return rest[:nl].strip() if nl != -1 else rest.strip()
 
 
-def compose_system_prompt(
-    *, card: str, self_block: str, time_context: str, guardrails: str
-) -> str:
+def compose_system_prompt(*, card: str, self_block: str, time_context: str, guardrails: str) -> str:
     """Assemble the system prompt with the immutable guardrails LAST."""
     parts = [card.strip()]
     if self_block.strip():
@@ -476,7 +479,7 @@ def test_keep_handler_appends_and_acks(tmp_path: Path):
     asyncio.run(handler(_Params()))
 
     assert "I keep the quiet now." in f.read_text()
-    assert updated["n"] == 1          # live-rebuild callback fired
+    assert updated["n"] == 1  # live-rebuild callback fired
     assert acked["result"]["status"] == "kept"
 ```
 
@@ -511,9 +514,7 @@ def build_self_tool() -> ToolsSchema:
     return ToolsSchema(standard_tools=[fn])
 
 
-def make_keep_about_self_handler(
-    path: Path, on_updated: Callable[[], Awaitable[None]]
-):
+def make_keep_about_self_handler(path: Path, on_updated: Callable[[], Awaitable[None]]):
     """Build an async Pipecat function handler bound to ``path``.
 
     ``on_updated`` is awaited after each append so the caller can rebuild the
@@ -709,23 +710,25 @@ def _haiku_distill(openrouter_api_key: str, base_url: str) -> "Callable[[str], s
 Then in `_on_sleep`:
 
 ```python
-    def _on_sleep() -> None:
-        line = random.choice(_SLEEP_CUES)
-        logger.info("Sleep cue: %r", line)
-        t = asyncio.create_task(_play_cue(line))
-        _cue_tasks.add(t)
-        t.add_done_callback(_cue_tasks.discard)
+def _on_sleep() -> None:
+    line = random.choice(_SLEEP_CUES)
+    logger.info("Sleep cue: %r", line)
+    t = asyncio.create_task(_play_cue(line))
+    _cue_tasks.add(t)
+    t.add_done_callback(_cue_tasks.discard)
 
-        if cfg.self_evolution_enabled and self_layer.needs_consolidation(
-            cfg.self_layer_path, cap=cfg.self_layer_cap_chars
-        ):
-            async def _consolidate() -> None:
-                distill = _haiku_distill(cfg.openrouter_api_key, cfg.openrouter_base_url)
-                await asyncio.to_thread(self_layer.consolidate, cfg.self_layer_path, distill)
-                logger.info("Self-layer consolidated (was over %d chars)", cfg.self_layer_cap_chars)
-            ct = asyncio.create_task(_consolidate())
-            _cue_tasks.add(ct)
-            ct.add_done_callback(_cue_tasks.discard)
+    if cfg.self_evolution_enabled and self_layer.needs_consolidation(
+        cfg.self_layer_path, cap=cfg.self_layer_cap_chars
+    ):
+
+        async def _consolidate() -> None:
+            distill = _haiku_distill(cfg.openrouter_api_key, cfg.openrouter_base_url)
+            await asyncio.to_thread(self_layer.consolidate, cfg.self_layer_path, distill)
+            logger.info("Self-layer consolidated (was over %d chars)", cfg.self_layer_cap_chars)
+
+        ct = asyncio.create_task(_consolidate())
+        _cue_tasks.add(ct)
+        ct.add_done_callback(_cue_tasks.discard)
 ```
 
 - [ ] **Step 2: Verify suite + lint + types**
